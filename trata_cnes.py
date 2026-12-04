@@ -471,7 +471,7 @@ print("    sha256: %s" % _h.hexdigest())
 
 # ------------------------------------------------- correções de reports -----
 # O site mostra a coordenada que o CNES declara. A exceção são as correções
-# de insumos/correcoes.csv: cada linha vem de um report da população,
+# de insumos/correcoes.csv: cada linha vem de um report enviado pelo site,
 # analisado à mão, e diz qual ponto o site usa no lugar do declarado. Elas
 # entram AQUI, depois da base tratada, que continua sendo o CNES puro: só o
 # que vai para o site muda. O arquivo é o registro permanente da decisão,
