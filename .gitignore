@@ -7,20 +7,22 @@ BASE_DE_DADOS_CNES_*/
 BASE_DE_DADOS_CNES_*.zip
 
 # --- saídas regeneráveis ------------------------------------------------------
-# Tudo abaixo sai de `python gera_mapa.py 202606`, e fica de fora por volume.
-# Duas saídas são exceção deliberada e ficam versionadas: a pasta web/, que é o
-# que o Cloudflare Pages publica, e auditoria_bairros_*.csv, que é a prestação
-# de contas das grafias de bairro alteradas em relação à fonte.
+# Tudo abaixo sai de `python trata_cnes.py 202606`, e fica de fora por volume.
+# Três saídas são exceção deliberada e ficam versionadas: a pasta web/, que é o
+# que o Cloudflare Pages publica; auditoria_bairros_*.csv, que é a prestação
+# de contas das grafias de bairro alteradas em relação à fonte; e a base tratada
+# da competência do trabalho, publicada em formato aberto.
 mapa_rede_sus_*.html
 base_tratada_*.csv
+!base_tratada_202606.csv
 
 # A versão de produção anterior, de uma página só. Fica à mão no
 # computador para conferência, mas não sobe: são 7,9 MB que o site
 # não serve mais, e o repositório é público.
 v1/
 
-# O dado tratado que o trata_cnes.py entrega ao gera_site.py. É grande e
-# regenerável por um comando, como a base tratada logo acima.
+# O dado tratado que o trata_cnes.py entrega ao gera_site.py: arquivo
+# intermediário, regenerável por um comando.
 dados_tratados.json
 
 # --- ambiente -----------------------------------------------------------------

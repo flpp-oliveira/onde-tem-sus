@@ -29,9 +29,9 @@ NOME_BASE = "BASE_DE_DADOS_CNES_%s" % COMP
 BASE = os.path.join(RAIZ, NOME_BASE)
 HASHES = os.path.join(RAIZ, "docs", "HASHES_BASE_%s.txt" % COMP)
 
-# As saídas versionadas do pipeline: o que o Cloudflare Pages publica e a
-# auditoria de bairros. A base tratada e o dados_tratados.json não estão no
-# git, então não há versão gravada com que comparar.
+# As saídas versionadas do pipeline: o que o Cloudflare Pages publica, a
+# auditoria de bairros e a base tratada. O dados_tratados.json é intermediário e
+# não está no git, então não há versão gravada com que comparar.
 SAIDAS = [
     "web/estab.json",
     "web/fichas.json",
@@ -41,6 +41,7 @@ SAIDAS = [
     "web/ufs.geojson",
     "web/regioes.json",
     "auditoria_bairros_%s.csv" % COMP,
+    "base_tratada_%s.csv" % COMP,
 ]
 ETAPAS = [
     ["trata_cnes.py", COMP],
@@ -120,7 +121,8 @@ def main():
     # docs/ entra porque a lista de hashes é lida da pasta de trabalho.
     status = git("-c", "core.quotepath=false", "status", "--porcelain").decode("utf-8")
     sujo = [l[3:] for l in status.splitlines()
-            if l[3:].endswith(".py") or l[3:].startswith(("insumos/", "web/", "docs/"))]
+            if l[3:].endswith(".py") or l[3:] in SAIDAS
+            or l[3:].startswith(("insumos/", "web/", "docs/"))]
     if sujo:
         print("  aviso: há mudanças não commitadas que não entram na conferência: %s"
               % ", ".join(sujo))

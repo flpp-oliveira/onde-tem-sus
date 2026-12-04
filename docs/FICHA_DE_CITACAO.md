@@ -45,11 +45,11 @@ Distribuição por ano de atualização (recentes): 2022=48.496 · 2023=28.910 �
 | Ativos (`CO_MOTIVO_DESAB` vazio) | 490.186 |
 | Desativados | 137.519 (21,9%) |
 | Ativos com coordenada geográfica | 490.186 (**100%**) |
-| Rede SUS ativa (`CO_CONVENIO = '01'`, antes dos demais filtros) | 152.382 |
-| — com coordenada válida no território | 130.008 |
+| Com convênio SUS (`CO_CONVENIO = '01'`), ativos e desativados | 152.382 |
+| — ativos, todos com coordenada válida no território | 130.017 |
 | — descartados por não serem assistenciais (D-23) | 21.459 |
-| **Universo do mapa (recorte assistencial)** | **108.553** |
-| — dos quais de natureza jurídica pública | 81.756 |
+| **Universo do mapa (recorte assistencial)** | **108.558** |
+| — dos quais de natureza jurídica pública | 81.761 |
 | — dos quais privados/filantrópicos conveniados | 26.797 |
 
 ## Critério de "rede SUS" adotado
@@ -111,6 +111,13 @@ própria, que a lista interna não pode cobrir:
 Verificado em 08/08/2026: teste de integridade do ZIP sem erro, e o SHA-256 do
 `tbEstabelecimento202606.csv` extraído do pacote confere com o da tabela acima —
 a compactação é reversível sem perda.
+
+**Base tratada.** O `base_tratada_202606.csv` publicado no repositório, com as colunas
+descritas em `LAYOUT_base_tratada.md`:
+
+```
+67624938aea3faddf9d73e8d05bf4e1fae9730a8dc054975d654c4535f6c9d74  48045817  base_tratada_202606.csv
+```
 
 ## Documentação oficial consultada
 

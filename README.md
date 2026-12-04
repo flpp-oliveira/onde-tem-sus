@@ -25,6 +25,7 @@ Artefato de trabalho de conclusão de curso.
 | `nomes.py` | a regra de nome próprio (maiúsculas e acentos) dos nomes de região |
 | `verifica_reproducao.py` | regera numa cópia limpa e confere que as saídas batem com o commit |
 | `web/` | o site pronto: `index.html`, `sobre.html` e os sete arquivos de dado |
+| `base_tratada_202606.csv` | a base tratada: 108.558 estabelecimentos, 25 colunas |
 | `auditoria_bairros_202606.csv` | as 443 grafias de bairro alteradas, uma por linha |
 | `functions/api/report.js` | a API que recebe as correções enviadas pela população |
 | `schema.sql` | a tabela onde as correções são gravadas |
@@ -36,9 +37,17 @@ Artefato de trabalho de conclusão de curso.
 | `docs/FICHA_DE_CITACAO.md` | fonte, competência e volumetria da base |
 | `docs/HASHES_BASE_202606.txt` | SHA-256 dos 109 arquivos da competência |
 | `docs/LAYOUT_tbEstabelecimento.md` | as 56 colunas da tabela principal do CNES |
+| `docs/LAYOUT_base_tratada.md` | as 25 colunas da base tratada |
 
 A base bruta **não está versionada**: são 2,82 GB, e sete dos arquivos passam do
 limite de 100 MB por arquivo do GitHub. Veja *Reprodução* abaixo.
+
+A **base tratada** está aqui em formato aberto: [`base_tratada_202606.csv`](base_tratada_202606.csv)
+(CSV em UTF-8, separado por ponto e vírgula, 48 MB), com as colunas descritas em
+[`docs/LAYOUT_base_tratada.md`](docs/LAYOUT_base_tratada.md). Para baixar só ela:
+<https://raw.githubusercontent.com/flpp-oliveira/onde-tem-sus/main/base_tratada_202606.csv>.
+O CPF que o CNES traz junto do nome de microempreendedores individuais foi retirado
+dos nomes na publicação, na base e no site.
 
 ---
 
@@ -79,8 +88,8 @@ O primeiro trata a base e deixa `web/fichas.json`, `web/horarios.json`,
 lê esse último e escreve os quatro arquivos que o mapa busca ao abrir. O `regioes.json` sai de
 `python gera_regioes.py`, que só precisa rodar quando a tabela de regiões mudar.
 
-A base tratada e o `dados_tratados.json` não são versionados: somam 51 MB
-regeneráveis a qualquer momento pelos comandos acima.
+O `dados_tratados.json` não é versionado: é um arquivo intermediário, regenerável
+a qualquer momento pelos comandos acima.
 
 Para conferir que os arquivos do commit atual saem exatamente da base, rode
 (Python 3.12 ou mais novo):
@@ -91,8 +100,8 @@ python verifica_reproducao.py
 
 Ele confere os 109 arquivos da base contra os hashes, extrai o commit atual numa
 pasta temporária ao lado do projeto, regera tudo lá dentro e compara cada saída
-versionada (os sete arquivos de dado de `web/` e a auditoria de bairros) com a
-gravada no commit, imprimindo `IGUAL` ou `DIFERENTE` para cada uma. Termina com
+versionada (os sete arquivos de dado de `web/`, a auditoria de bairros e a base
+tratada) com a gravada no commit, imprimindo `IGUAL` ou `DIFERENTE` para cada uma. Termina com
 erro se alguma divergir ou não for gerada. Mudanças ainda não commitadas não
 entram na conferência; o script avisa quando houver alguma no código ou nos dados. A base entra na cópia por hard link, sem duplicar os 2,82 GB, e
 apagar a pasta temporária não a alcança. Por isso a pasta precisa estar no mesmo
@@ -173,7 +182,7 @@ cnes;lat;lon;data;motivo
 ```
 
 O `trata_cnes.py` aplica as linhas depois de gravar a base tratada, que continua
-sendo o CNES puro: só o que vai para o site muda. Cada correção aparece no
+com a coordenada declarada no CNES: só o que vai para o site muda. Cada correção aparece no
 progresso com a distância do ponto movido. Uma linha cujo estabelecimento não
 está no mapa da competência não é aplicada, e uma cujo ponto o CNES já passou a
 declarar (a até 30 m) é avisada para sair do arquivo. O script para, com a linha

@@ -68,6 +68,28 @@ def num(s):
     except ValueError:
         return None
 
+# Razão social de microempreendedor individual traz o CPF junto do nome, e o
+# CNES a publica assim ("FULANO DE TAL 00000000000"). Aqui o número sai e o
+# resto do nome fica: o CPF não identifica o estabelecimento, que tem o código
+# CNES, e a base tratada e o site são públicos. Só sai o que tem os dois
+# dígitos verificadores certos, escrito junto, com espaço ou com pontuação,
+# para não levar CNPJ, telefone ou número que faça parte do nome.
+CPF = re.compile(r"(?<!\d)\d{3}[ .]?\d{3}[ .]?\d{3}[ .-]?\d{2}(?!\d)")
+cpf_tirados = collections.Counter()
+def _eh_cpf(d):
+    if len(set(d)) == 1:
+        return False
+    return all(sum(int(d[i]) * (k + 1 - i) for i in range(k)) * 10 % 11 % 10 == int(d[k])
+               for k in (9, 10))
+def tira_cpf(s, campo):
+    def troca(m):
+        if not _eh_cpf(re.sub(r"\D", "", m.group())):
+            return m.group()
+        cpf_tirados[campo] += 1
+        return " "
+    novo = CPF.sub(troca, s)
+    return " ".join(novo.split()) if novo != s else s
+
 print("competência %s (site — posição do CNES, salvo insumos/correcoes.csv)" % COMP)
 if not os.path.isdir(DATA):
     sys.exit("pasta não encontrada: %s" % DATA)
@@ -250,6 +272,7 @@ NAO_ASSISTENCIAL = {
 }
 
 pts = []
+com_cpf = 0
 descartados = collections.Counter()
 for r in ler("tbEstabelecimento"):
     if r["CO_MOTIVO_DESAB"].strip():
@@ -278,13 +301,17 @@ for r in ler("tbEstabelecimento"):
         endereco += " — " + limpa(r["NO_COMPLEMENTO"])
 
     cnes_cod = r["CO_CNES"].strip()
+    antes = sum(cpf_tirados.values())
+    fantasia = tira_cpf(r["NO_FANTASIA"], "nome_fantasia")
+    razao = tira_cpf(r["NO_RAZAO_SOCIAL"], "razao_social")
+    com_cpf += sum(cpf_tirados.values()) > antes
 
     pts.append(dict(
         la=la, lo=lo,
-        nome=limpa(r["NO_FANTASIA"]) or limpa(r["NO_RAZAO_SOCIAL"]),
+        nome=limpa(fantasia) or limpa(razao),
         end=endereco, bairro=limpa(r["NO_BAIRRO"]),
-        _fantasia=" ".join(r["NO_FANTASIA"].split()),
-        _razao=" ".join(r["NO_RAZAO_SOCIAL"].split()),
+        _fantasia=" ".join(fantasia.split()),
+        _razao=" ".join(razao.split()),
         _logr=" ".join(r["NO_LOGRADOURO"].split()),
         _num=" ".join(r["NU_ENDERECO"].split()),
         _compl=" ".join(r["NO_COMPLEMENTO"].split()),
@@ -306,6 +333,8 @@ for r in ler("tbEstabelecimento"):
     ))
 
 print("  no mapa: %d" % len(pts))
+print("  CPF retirado do nome de %d estabelecimentos (%s)"
+      % (com_cpf, ", ".join("%s: %d" % x for x in sorted(cpf_tirados.items())) or "nenhum"))
 
 # ----------------------------------------------- acesso restrito -------------
 # Unidade de saúde que funciona DENTRO de presídio ou de unidade
@@ -458,7 +487,9 @@ with open(cam_base, "w", encoding="utf-8-sig", newline="") as f:
             p["bairro"], p["_bairro_origem"], p["_trat"],
             p["_mun_cod"], muns[p["mun"]], p["_mun_cnes"], p["_uf"],
             "%.5f" % p["la"], "%.5f" % p["lo"],
-            p["leitos"] if p["leitos"] else "", len(svs), "; ".join(svs),
+            # p["leitos"] é [existentes, SUS]; a coluna traz só o segundo. Zero é
+            # quem tem leito e nenhum do SUS; vazio, quem não tem leito.
+            p["leitos"][1] if p["leitos"] else "", len(svs), "; ".join(svs),
         ])
 tam_base = os.path.getsize(cam_base)
 _h = hashlib.sha256()
@@ -473,7 +504,7 @@ print("    sha256: %s" % _h.hexdigest())
 # O site mostra a coordenada que o CNES declara. A exceção são as correções
 # de insumos/correcoes.csv: cada linha vem de um report enviado pelo site,
 # analisado à mão, e diz qual ponto o site usa no lugar do declarado. Elas
-# entram AQUI, depois da base tratada, que continua sendo o CNES puro: só o
+# entram AQUI, depois da base tratada, que fica com o ponto do CNES: só o
 # que vai para o site muda. O arquivo é o registro permanente da decisão,
 # porque o report é apagado depois da análise; não leva nada de quem enviou.
 # Linha cujo estabelecimento não está no mapa, ou cujo ponto o CNES já
