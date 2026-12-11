@@ -4884,6 +4884,10 @@
   const TXT_BLOQUEADA = 'A localização está bloqueada no navegador. Para usar, ' +
     'libere a permissão nas configurações do site, recarregue a página e toque aqui.';
   let pedidaPeloConvite = false;
+  // No celular, quem recusa a localização fica no Brasil inteiro, e o que tem
+  // para explorar é a lista: o painel abre no meio. Mas só DEPOIS do "Ok" do
+  // balão: aberto, o painel cobre a bolinha para onde o balão aponta.
+  let abrePainelNoOk = false;
 
   function posicionaDica(){
     const b = bolinha();
@@ -4894,6 +4898,9 @@
     dica.style.top  = (rb.top - rm.top + rb.height/2) + 'px';
   }
   function mostraDica(texto){
+    // todo balão é de recusa: "depois" no convite, negada no navegador ou já
+    // bloqueada de antes
+    abrePainelNoOk = true;
     g('dicaLocalTexto').textContent = texto;
     dica.hidden = false;
     posicionaDica();
@@ -4906,9 +4913,23 @@
     const b = bolinha();
     if(b) b.classList.remove('apontada');
   }
-  g('bDicaOk').onclick = fechaDica;
+  g('bDicaOk').onclick = () => {
+    fechaDica();
+    const abre = abrePainelNoOk;
+    abrePainelNoOk = false;
+    if(abre && innerWidth <= 820 && !observador && parada === 0) vaiPara(1);
+  };
   // Tocar a bolinha é fazer o que o balão pedia; ele não tem mais o que dizer.
-  if(bolinha()) bolinha().addEventListener('click', fechaDica);
+  // E quem liga a localização vai para "Perto de você", que cuida do painel.
+  if(bolinha()) bolinha().addEventListener('click', () => { abrePainelNoOk = false; fechaDica(); });
+  // Quem abre o painel pela alça enquanto o balão está na tela cobre a bolinha
+  // para onde ele aponta: o balão sai. Os ouvintes da alça, registrados antes
+  // destes, já atualizaram a parada quando isto roda.
+  const fechaDicaSeAbriu = () => {
+    if(parada > 0 && !dica.hidden){ abrePainelNoOk = false; fechaDica(); }
+  };
+  alca.addEventListener('pointerup', fechaDicaSeAbriu);
+  alca.addEventListener('click', fechaDicaSeAbriu);
   window.addEventListener('resize', posicionaDica);
 
   function ligaLocal(){
