@@ -522,9 +522,16 @@
   .op.ativa .mini{box-shadow:0 0 0 2.5px var(--pub)}
   .op span:last-child{font-size:10.5px;line-height:1.2;text-align:center}
   .op.ativa span:last-child{color:var(--ink);font-weight:600}
+  /* Aviso pequeno sobre o mapa, e nao cortina: o mapa ja nasce enquadrado e
+     aparece enquanto os estabelecimentos descem. Nao recebe clique, para nao
+     tapar o mapa que a pessoa ja pode arrastar. Quebra linha se precisar: a
+     mensagem de erro e longa demais para uma linha num celular estreito. */
   .carregando{
-    position:absolute;inset:0;display:grid;place-items:center;z-index:5;
-    background:var(--plane);font-size:13px;color:var(--muted);
+    position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);z-index:5;
+    margin:0 auto;width:fit-content;max-width:calc(100% - 32px);text-align:center;
+    pointer-events:none;padding:8px 14px;border-radius:18px;
+    background:var(--surface);color:var(--ink);font-size:13px;
+    box-shadow:0 1px 4px rgba(0,0,0,.22);
   }
   /* ---------- aviso de entrada ----------
      <dialog> nativo, e não uma div com role=dialog: o navegador já prende o
@@ -905,7 +912,7 @@
     <p id="dicaLocalTexto"></p>
     <button type="button" id="bDicaOk">Ok</button>
   </div>
-  <div class="carregando" id="carregando">carregando os dados…</div>
+  <div class="carregando" id="carregando" role="status">Carregando os estabelecimentos…</div>
 </main>
 
 <dialog id="aviso" aria-labelledby="tituloAviso">
@@ -950,7 +957,9 @@
     for(let i=0;i<p.length;i++){ a += parseInt(p[i],36); out[i] = a/1e5; }
     return out;
   }
-  const [estab, ufsGeo, municipios, catalogo, regioes] = await Promise.all([
+  // Os dados comecam a descer AGORA, e o mapa nasce enquanto isso: antes um
+  // esperava o outro, e a tela ficava coberta pelos dois tempos somados.
+  const dadosChegando = Promise.all([
     fetch('estab.json').then(r=>r.json()),
     fetch('ufs.geojson').then(r=>r.json()),
     fetch('municipios.geojson').then(r=>r.json()),
@@ -959,6 +968,115 @@
     // some da interface e o resto segue igual.
     fetch('regioes.json').then(r=>r.json()).catch(() => null),
   ]);
+
+  // ---- cartas de fundo ----------------------------------------------------
+  // As três são VETORIAIS: a carta chega como dado e é desenhada pelo mesmo
+  // motor que desenha os nossos pontos. É isso que permite esconder os
+  // topônimos dela sem perder os nomes de rua — e acabar com o nome de cidade
+  // aparecendo duas vezes, uma da carta e outra nossa, em posições diferentes.
+  const OFM = 'https://tiles.openfreemap.org/styles/';
+  const CARTAS = {liberty:OFM+'liberty', bright:OFM+'bright', positron:OFM+'positron'};
+  // Numa carta vetorial os topônimos são camadas como quaisquer outras. Tirar
+  // as de LUGAR e manter as de via é o que resolve a duplicata na raiz.
+  // Inclui `state`: no Liberty a camada de nome de estado se chama
+  // `label_state`, que nenhum dos termos anteriores pegava — por isso
+  // "AMAZONAS" da carta aparecia ao lado do nosso "AM". País fica: não
+  // rotulamos país, então não há o que duplicar.
+  const ehNomeDeLugar = id => /place|city|town|village|suburb|neighbourhood|hamlet|state|province|region/i.test(id)
+                              && !/road|street|highway|water|marine|country/i.test(id);
+  // A carta desenha os pontos de interesse DELA — e em São Paulo os pontos de
+  // ônibus são nomeados pelo endereço, então o mapa enchia de quadradinhos
+  // azuis escrito "Rua Gandavo, 329". Eles gritavam mais que os nossos pinos e
+  // competiam na mesma cor. Num mapa cuja pergunta é "onde me atendem", ponto
+  // de ônibus e número de porta são ruído. Os nomes de rua ficam: eles é que
+  // orientam quem está procurando um endereço.
+  const ehPoiDaCarta = id => /^poi_|housenumber|house_number|^airport$/i.test(id);
+  const svgCarta = {};          // estilo -> miniatura pronta
+  const estiloCru = {};         // estilo -> JSON ja baixado, esperando virar miniatura
+  // Os nomes de lugar da carta saem sempre: o mapa desenha os proprios
+  // rotulos de municipio, e os dois juntos se sobrepunham.
+  async function estilo(nome){
+    const st = await (await fetch(CARTAS[nome])).json();
+    // Este estilo ja foi baixado para desenhar o mapa; guardar o JSON aqui
+    // deixa a miniatura dele sair de graca mais adiante. Sem isto a caixinha
+    // de camadas nascia cinza e so ganhava desenho quando o ponteiro passava
+    // por cima — parecia quebrada.
+    //
+    // Guarda o JSON e nao a miniatura: gerar a miniatura chama corDe(), que
+    // usa uma const declarada bem mais abaixo, e aqui em cima ela ainda esta
+    // na zona morta. O desenho e feito na primeira pintura da bandeja.
+    if(!estiloCru[nome]) estiloCru[nome] = st;
+    st.layers = st.layers.filter(l =>
+      !(l.type === 'symbol' && (ehNomeDeLugar(l.id) || ehPoiDaCarta(l.id))));
+    return st;
+  }
+
+  // O Brasil inteiro, para a partida e para a volta ao topo.
+  //
+  // Centro e zoom fixos não servem: o painel come a esquerda da janela e a
+  // janela varia. Em 1920 px o país ficava encostado no painel com a África
+  // sobrando à direita; em 569 px ficava apertado.
+  // Medido no ufs.geojson (de Mancio Lima, no Acre, a Trindade, e do Chui ao
+  // Monte Caburai). Fixo aqui porque o mapa nasce ANTES dos dados chegarem:
+  // esperar o arquivo dos estados so para tirar dele este retangulo era
+  // justamente a fila que deixava a tela de carga no ar.
+  const limitesBR = new maplibregl.LngLatBounds([-73.9904, -33.7508], [-29.299, 5.2718]);
+
+  // ---- mapa ---------------------------------------------------------------
+  // O mapa NASCE enquadrado no Brasil. Antes ele nascia num centro e zoom
+  // cravados e so era enquadrado depois, ao fim da carga: quem entrava via o
+  // país deslocado e então um salto. Esconder esse quadro atrás da tela de
+  // carga não bastou — o salto continuava aparecendo. Passando os limites ao
+  // construtor o quadro errado deixa de existir, e não há mais o que esconder.
+  const map = new maplibregl.Map({
+    container:'mapa', style: await estilo('liberty'),
+    bounds: limitesBR,
+    fitBoundsOptions: {padding: FOLGA(innerWidth, innerHeight)},
+    // O credito das fontes entra DENTRO da atribuicao que a carta ja exige,
+    // e nao numa tarja a parte: um unico controle no canto, do tamanho que a
+    // regra de atribuicao pede e nem um pixel a mais.
+    attributionControl:{compact:true, customAttribution:'CNES/DATASUS e IBGE'},
+    // Os controles do MapLibre nascem em ingles, e a pagina e pt-BR: quem usa
+    // leitor de tela ouvia "Map", "Zoom in", "Toggle attribution" no meio do
+    // portugues. O `locale` troca essas cadeias na origem — nao ha nada para
+    // corrigir depois, nem no HTML nem ao trocar de carta.
+    locale:{
+      'Map.Title':                            'Mapa dos estabelecimentos de saúde',
+      'NavigationControl.ZoomIn':             'Aproximar',
+      'NavigationControl.ZoomOut':            'Afastar',
+      'NavigationControl.ResetBearing':       'Reorientar para o norte',
+      'GeolocateControl.FindMyLocation':      'Usar minha localização',
+      'GeolocateControl.LocationNotAvailable':'Localização indisponível',
+      'AttributionControl.ToggleAttribution': 'Mostrar os créditos do mapa',
+      'ScaleControl.Meters':                  'm',
+      'ScaleControl.Kilometers':              'km',
+      'Popup.Close':                          'Fechar',
+      'Marker.Title':                         'Estabelecimento'
+    }
+  });
+  // O 'load' pode acontecer enquanto os dados ainda descem; a promessa e
+  // guardada ja, porque esperar o evento depois que ele passou nunca volta.
+  const mapaCarregou = map.once('load');
+  // A tarja de creditos nasce aberta; fecha no 'load', e nao no fim da carga,
+  // porque o mapa ja esta a vista enquanto os dados descem.
+  const encolheAtribuicao = () => {
+    const a = document.querySelector('.maplibregl-ctrl-attrib');
+    if(a) a.classList.remove('maplibregl-compact-show');
+  };
+  mapaCarregou.then(encolheAtribuicao);
+  // Quem arrastar ou aproximar o mapa antes do fim da carga nao pode ser
+  // jogado de volta ao Brasil inteiro quando os dados chegarem. Conta o gesto
+  // e nao o movestart: o da roda do mouse chega sem originalEvent. Ouve o
+  // mapa inteiro, botoes de zoom inclusive. E so vale
+  // se a camera saiu do quadro de partida: um toque parado nao e "mexer", e
+  // quem girou o aparelho durante a carga precisa do Brasil reenquadrado.
+  const quadroInicial = {z: map.getZoom(), c: map.getCenter(), b: map.getBearing(), p: map.getPitch()};
+  let mexeuAntes = false;
+  const GESTOS = ['wheel', 'pointerdown', 'touchstart', 'keydown'];
+  const marcaMexeu = () => { mexeuAntes = true; };
+  for(const ev of GESTOS) map.getContainer().addEventListener(ev, marcaMexeu, {passive:true});
+
+  const [estab, ufsGeo, municipios, catalogo, regioes] = await dadosChegando;
   const lat = delta(estab.lat), lon = delta(estab.lon), N = lat.length;
   const pontos = {type:'FeatureCollection', features:new Array(N)};
   for(let i=0;i<N;i++){
@@ -1532,92 +1650,6 @@
     adicionaAoIndice(novos);
   }
 
-  // ---- cartas de fundo ----------------------------------------------------
-  // As três são VETORIAIS: a carta chega como dado e é desenhada pelo mesmo
-  // motor que desenha os nossos pontos. É isso que permite esconder os
-  // topônimos dela sem perder os nomes de rua — e acabar com o nome de cidade
-  // aparecendo duas vezes, uma da carta e outra nossa, em posições diferentes.
-  const OFM = 'https://tiles.openfreemap.org/styles/';
-  const CARTAS = {liberty:OFM+'liberty', bright:OFM+'bright', positron:OFM+'positron'};
-  // Numa carta vetorial os topônimos são camadas como quaisquer outras. Tirar
-  // as de LUGAR e manter as de via é o que resolve a duplicata na raiz.
-  // Inclui `state`: no Liberty a camada de nome de estado se chama
-  // `label_state`, que nenhum dos termos anteriores pegava — por isso
-  // "AMAZONAS" da carta aparecia ao lado do nosso "AM". País fica: não
-  // rotulamos país, então não há o que duplicar.
-  const ehNomeDeLugar = id => /place|city|town|village|suburb|neighbourhood|hamlet|state|province|region/i.test(id)
-                              && !/road|street|highway|water|marine|country/i.test(id);
-  // A carta desenha os pontos de interesse DELA — e em São Paulo os pontos de
-  // ônibus são nomeados pelo endereço, então o mapa enchia de quadradinhos
-  // azuis escrito "Rua Gandavo, 329". Eles gritavam mais que os nossos pinos e
-  // competiam na mesma cor. Num mapa cuja pergunta é "onde me atendem", ponto
-  // de ônibus e número de porta são ruído. Os nomes de rua ficam: eles é que
-  // orientam quem está procurando um endereço.
-  const ehPoiDaCarta = id => /^poi_|housenumber|house_number|^airport$/i.test(id);
-  const svgCarta = {};          // estilo -> miniatura pronta
-  const estiloCru = {};         // estilo -> JSON ja baixado, esperando virar miniatura
-  // Os nomes de lugar da carta saem sempre: o mapa desenha os proprios
-  // rotulos de municipio, e os dois juntos se sobrepunham.
-  async function estilo(nome){
-    const st = await (await fetch(CARTAS[nome])).json();
-    // Este estilo ja foi baixado para desenhar o mapa; guardar o JSON aqui
-    // deixa a miniatura dele sair de graca mais adiante. Sem isto a caixinha
-    // de camadas nascia cinza e so ganhava desenho quando o ponteiro passava
-    // por cima — parecia quebrada.
-    //
-    // Guarda o JSON e nao a miniatura: gerar a miniatura chama corDe(), que
-    // usa uma const declarada bem mais abaixo, e aqui em cima ela ainda esta
-    // na zona morta. O desenho e feito na primeira pintura da bandeja.
-    if(!estiloCru[nome]) estiloCru[nome] = st;
-    st.layers = st.layers.filter(l =>
-      !(l.type === 'symbol' && (ehNomeDeLugar(l.id) || ehPoiDaCarta(l.id))));
-    return st;
-  }
-
-  // O Brasil inteiro, para a partida e para a volta ao topo.
-  //
-  // Centro e zoom fixos não servem: o painel come a esquerda da janela e a
-  // janela varia. Em 1920 px o país ficava encostado no painel com a África
-  // sobrando à direita; em 569 px ficava apertado.
-  const limitesBR = (() => {
-    const b = new maplibregl.LngLatBounds();
-    const poe = c => Array.isArray(c[0]) ? c.forEach(poe) : b.extend(c);
-    for(const f of ufsGeo.features) poe(f.geometry.coordinates);
-    return b;
-  })();
-
-  // ---- mapa ---------------------------------------------------------------
-  // O mapa NASCE enquadrado no Brasil. Antes ele nascia num centro e zoom
-  // cravados e so era enquadrado depois, ao fim da carga: quem entrava via o
-  // país deslocado e então um salto. Esconder esse quadro atrás da tela de
-  // carga não bastou — o salto continuava aparecendo. Passando os limites ao
-  // construtor o quadro errado deixa de existir, e não há mais o que esconder.
-  const map = new maplibregl.Map({
-    container:'mapa', style: await estilo('liberty'),
-    bounds: limitesBR,
-    fitBoundsOptions: {padding: FOLGA(innerWidth, innerHeight)},
-    // O credito das fontes entra DENTRO da atribuicao que a carta ja exige,
-    // e nao numa tarja a parte: um unico controle no canto, do tamanho que a
-    // regra de atribuicao pede e nem um pixel a mais.
-    attributionControl:{compact:true, customAttribution:'CNES/DATASUS e IBGE'},
-    // Os controles do MapLibre nascem em ingles, e a pagina e pt-BR: quem usa
-    // leitor de tela ouvia "Map", "Zoom in", "Toggle attribution" no meio do
-    // portugues. O `locale` troca essas cadeias na origem — nao ha nada para
-    // corrigir depois, nem no HTML nem ao trocar de carta.
-    locale:{
-      'Map.Title':                            'Mapa dos estabelecimentos de saúde',
-      'NavigationControl.ZoomIn':             'Aproximar',
-      'NavigationControl.ZoomOut':            'Afastar',
-      'NavigationControl.ResetBearing':       'Reorientar para o norte',
-      'GeolocateControl.FindMyLocation':      'Usar minha localização',
-      'GeolocateControl.LocationNotAvailable':'Localização indisponível',
-      'AttributionControl.ToggleAttribution': 'Mostrar os créditos do mapa',
-      'ScaleControl.Meters':                  'm',
-      'ScaleControl.Kilometers':              'km',
-      'Popup.Close':                          'Fechar',
-      'Marker.Title':                         'Estabelecimento'
-    }
-  });
   map.addControl(new maplibregl.NavigationControl({showCompass:false}), 'bottom-right');
   map.addControl(new maplibregl.ScaleControl({maxWidth:110, unit:'metric'}), 'bottom-right');
   // O controle do MapLibre já pede a posição e desenha o ponto azul; o que
@@ -1646,9 +1678,9 @@
   });
   // A bolinha existe desde aqui, mas o resto do site só fica pronto bem mais
   // abaixo, depois de esperar o mapa carregar. Ela pode ser acionada antes
-  // disso: a cortina de carga a cobre para o toque, não para o teclado. A
-  // posição que chega cedo fica guardada e é usada quando a cortina sai; usar
-  // na hora esbarrava em variáveis e funções que ainda não existiam.
+  // disso. A posição que chega cedo fica guardada e é usada quando a carga
+  // termina; usar na hora esbarrava em variáveis e funções que ainda não
+  // existiam.
   let observador = null;          // {lat, lon, precisao, mun}, quando a pessoa permite
   let sitePronto = false, posicaoGuardada = null;
   function recebePosicao(p){
@@ -1877,12 +1909,8 @@
   // OpenStreetMap aceita: o credito tem de ser alcancavel, nao permanente. O
   // texto de OpenFreeMap, OpenMapTiles e OpenStreetMap vai inteiro, sem corte
   // — e atribuicao exigida, nao e nossa para encurtar.
-  const encolheAtribuicao = () => {
-    const a = document.querySelector('.maplibregl-ctrl-attrib');
-    if(a) a.classList.remove('maplibregl-compact-show');
-  };
 
-  await map.once('load');
+  await mapaCarregou;
   montaCamadas();
   encolheAtribuicao();
   // fora do caminho crítico: o mapa já está na tela quando isto roda
@@ -4784,14 +4812,17 @@
     return {primeiroLugar: (CASOS.length - falhas.length) + '/' + CASOS.length, falhas};
   }
 
-  // O enquadramento inicial fica aqui, no fim: FOLGA e enquadra são const da
-  // seção de navegação, e chamá-los lá em cima esbarrava na zona morta.
-  enquadraBrasil(0);
+  // O mapa já nasceu enquadrado; este reenquadramento cobre quem mudou o
+  // tamanho da janela (ou girou o aparelho) durante a carga. `enquadra` é
+  // const da seção de navegação, e por isso a chamada fica aqui, no fim.
+  for(const ev of GESTOS) map.getContainer().removeEventListener(ev, marcaMexeu);
+  const saiuDoQuadro = Math.abs(map.getZoom() - quadroInicial.z) > 1e-3 ||
+    map.getCenter().distanceTo(quadroInicial.c) > 1 ||
+    map.getBearing() !== quadroInicial.b || map.getPitch() !== quadroInicial.p;
+  if(!(mexeuAntes && saiuDoQuadro)) enquadraBrasil(0);
   montaAvancado();
-  // A tela de carga so sai agora. Ela saia logo depois do 'load', e entao o
-  // mapa aparecia no centro e zoom cravados no construtor e saltava para o
-  // Brasil enquadrado alguns quadros depois. Nada disso mudou de tempo: o que
-  // mudou e que o quadro errado acontece atras de uma cortina opaca.
+  // O aviso de carga sai quando os pontos ja estao no mapa e a interface
+  // esta ligada.
   g('carregando').remove();
   sitePronto = true;
   if(posicaoGuardada){ recebePosicao(posicaoGuardada); posicaoGuardada = null; }
@@ -4929,8 +4960,8 @@
   else convidaLocal();
 
 })().catch(e => {
-  // Sem isto a excecao sumia na IIFE assincrona, e agora deixaria a cortina
-  // de carga na tela para sempre.
+  // Sem isto a excecao sumia na IIFE assincrona, e o aviso de carga ficaria
+  // na tela para sempre.
   console.error(e);
   const c = document.getElementById('carregando');
   if(c) c.textContent = 'Nao foi possivel carregar o mapa. Recarregue a pagina.';
