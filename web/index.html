@@ -1777,6 +1777,35 @@
     return x.getImageData(0, 0, c.width, c.height);
   }
 
+  // Tamanho da gota no mapa e onde o selo do número fica: no canto de cima à
+  // direita do círculo da gota (centro (20,19), raio 16, ponta em (20,45) já
+  // com o deslocamento da âncora), na mesma escala da gota.
+  const TAM_GOTA = 0.8;
+  const REALCE_GOTA = 1.3;      // a gota escolhida, em relação às outras
+  // O alfa da gota desenhada, comum e escolhida (a forma não depende da cor
+  // nem da letra): é contra ele que o clique é conferido, pixel a pixel.
+  const MASCARA_GOTA = {};
+  const mascaraDaGota = escolhida => {
+    const k = escolhida ? 'sel' : 'comum';
+    return MASCARA_GOTA[k] || (MASCARA_GOTA[k] = imagemDaGota('#000', '', escolhida));
+  };
+  const OFFSET_SELO = t => [11.3 * t, -37.3 * t];
+  function imagemDoSelo(n){
+    const k = 2, L = 20;
+    const c = document.createElement('canvas');
+    c.width = c.height = L * k;
+    const x = c.getContext('2d');
+    x.scale(k, k);
+    x.beginPath(); x.arc(10, 10, 8.5, 0, 2 * Math.PI);
+    x.fillStyle = '#fff'; x.fill();
+    x.lineWidth = 1.5; x.strokeStyle = '#16202c'; x.stroke();
+    x.fillStyle = '#16202c';
+    x.font = '700 ' + (n > 9 ? 9 : 10.5) + 'px "IBM Plex Sans", system-ui, sans-serif';
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(n > 99 ? '99+' : String(n), 10, 10.5);
+    return x.getImageData(0, 0, c.width, c.height);
+  }
+
   // Estado da tela "Perto de você", declarado aqui em cima porque o
   // montaCamadas — que roda já no carregamento — repõe as gotas a cada troca
   // de carta e precisa ler estas variáveis. `pertoPronto` só vira verdadeiro
@@ -1878,14 +1907,33 @@
       paint:{'icon-opacity':['interpolate',['linear'],['zoom'],14.6,0,15.3,1]}});
 
     // As gotas da tela "Perto de você". Vazias fora dela. A ponta crava no
-    // ponto (âncora embaixo, menos a margem da sombra), e o mais perto fica
-    // por cima quando duas se encostam.
+    // ponto (âncora embaixo, menos a margem da sombra), e a gota NUNCA sai do
+    // lugar do cadastro, em zoom nenhum: quando duas se encostam, a mais perto
+    // fica por cima, e ao aproximar elas se separam sozinhas. Em 80% do
+    // desenho: medido em Vila Mariana, no zoom 12 os pares encostados caem de
+    // 14 para 5, e a letra continua legível.
     map.addSource('perto', {type:'geojson', data:{type:'FeatureCollection', features:[]}});
+    // `r` = 1 na gota do escolhido (cartão ou ficha aberta): ela cresce,
+    // ganha a borda azul e passa para cima das vizinhas.
+    const eSel = ['==', ['get','r'], 1];
+    const chaveSel = ['case', eSel, 1, ['-', 0, ['get','ordem']]];
     map.addLayer({id:'perto-gota', type:'symbol', source:'perto',
-      layout:{'icon-image':['concat','gota-',['get','c']],
+      layout:{'icon-image':['concat','gota-',['get','c'],['case', eSel, '-sel', '']],
+              'icon-size':['case', eSel, REALCE_GOTA * TAM_GOTA, TAM_GOTA],
               'icon-anchor':'bottom', 'icon-offset':[0, 3],
               'icon-allow-overlap':true, 'icon-ignore-placement':true,
-              'symbol-sort-key':['-', 0, ['get','ordem']]}});
+              'symbol-sort-key':chaveSel}});
+    // O selo com o número, no canto de cima da gota que vale por mais de um
+    // estabelecimento na mesma coordenada — o mesmo selo de contagem dos
+    // marcadores que juntam vários itens.
+    map.addLayer({id:'perto-selo', type:'symbol', source:'perto',
+      filter:['>', ['get','n'], 1],
+      layout:{'icon-image':['concat','selo-',['to-string',['get','n']]],
+              'icon-anchor':'center',
+              'icon-offset':['case', eSel, ['literal', OFFSET_SELO(REALCE_GOTA * TAM_GOTA)],
+                                           ['literal', OFFSET_SELO(TAM_GOTA)]],
+              'icon-allow-overlap':true, 'icon-ignore-placement':true,
+              'symbol-sort-key':chaveSel}});
     pertoNoMapa = null;           // o estilo novo nasce sem gotas: refazer
     gotaRealcada = null;          // ...nem realce
     queueMicrotask(sincronizaPerto);
@@ -2015,6 +2063,8 @@
     repintandoPorFiltro = true;
     repintaVista();
     repintandoPorFiltro = travaAntes;
+    // o número do selo das gotas conta pelo mesmo recorte
+    if(pertoPronto) poeGotas();
     anuncia(semRecorte()
       ? 'Filtros limpos. ' + fmt(pontos.features.length) + ' estabelecimentos no mapa.'
       : fmt(lista.length) + (lista.length === 1 ? ' estabelecimento' : ' estabelecimentos')
@@ -3019,10 +3069,8 @@
     if(todos) acoes.appendChild(todos);
     raiz.appendChild(acoes);
 
-    // Preso à gota como ela está DESENHADA: se ela foi afastada da vizinha, o
-    // cartão aponta para ela, e não para o vão entre as duas.
-    const gf = gotas.find(f => f.properties.i === i);
-    const onde = gf ? gf.geometry.coordinates : [lon[i], lat[i]];
+    // Preso ao lugar do cadastro, onde a gota também está.
+    const onde = [lon[i], lat[i]];
     cartaoIdx = i;
     cartao = new maplibregl.Popup({className:'cartao', anchor:'bottom', offset:50,
                                    maxWidth:'none', closeOnClick:true})
@@ -3148,20 +3196,26 @@
   // de uma busca com a localização ligada, ela fica no fundo do caminho de
   // volta, e o lugar buscado (Uberaba, a 500 km) aparecia sem ponto nenhum —
   // os discos escondidos e só as gotas de onde a pessoa está.
+  // Também valem na lista de um ponto aberta a partir dela ("Ver os outros
+  // deste ponto") e nas fichas abertas dali: a pessoa só pediu para ver quem
+  // mais está naquele lugar, e o mapa trocar de estilo parecia sair da tela.
   const pertoNaPilha = () => {
     if(!observador) return false;
-    const n = pilha.length, t = pilha[n-1];
-    // A ficha só conta quando é de um local DA LISTA: um estabelecimento da
-    // mesma cidade aberto pela busca também fica logo acima de "Perto de
-    // você" na pilha, mas não foi aberto a partir dela.
-    return !!t && (t.tipo === 'perto' ||
-                   (t.tipo === 'estab' && n > 1 && pilha[n-2].tipo === 'perto' &&
-                    pertoIds.includes(t.i)));
+    const n = pilha.length;
+    let k = n - 1;
+    while(k > 0 && (pilha[k].tipo === 'estab' || pilha[k].tipo === 'ponto')) k--;
+    if(!pilha[k] || pilha[k].tipo !== 'perto') return false;
+    if(k === n - 1) return true;
+    // A ficha logo acima só conta quando é de um local DA LISTA: um
+    // estabelecimento da mesma cidade aberto pela busca também fica logo
+    // acima de "Perto de você" na pilha, mas não foi aberto a partir dela.
+    const prim = pilha[k + 1];
+    return prim.tipo === 'ponto' ? !!prim.dePerto : pertoIds.includes(prim.i);
   };
-  // a gota da ficha aberta, ou -1
+  // a gota da ficha aberta, ou -1 (a gota do ponto passa a ser a dele)
   const gotaAberta = () =>
     cartaoIdx >= 0 ? cartaoIdx :
-    vista === 'estab' && pertoNaPilha() && pertoIds.includes(reportIdx) ? reportIdx : -1;
+    vista === 'estab' && pertoNaPilha() ? reportIdx : -1;
   function sincronizaPerto(){
     if(!pertoPronto || !map.getSource('perto')) return;
     if(vista !== 'perto') fechaCartao();
@@ -3175,7 +3229,7 @@
           properties:{i, ordem:k, c:(pertoCatDe.get(i) || categoriaDoTipo(i)).id},
           geometry:{type:'Point', coordinates:[lon[i], lat[i]]}}))
       : [];
-    espalhaGotas();
+    poeGotas();
     for(const id of CAMADAS_DISCO)
       if(map.getLayer(id))
         map.setLayoutProperty(id, 'visibility', ativo ? 'none' : 'visible');
@@ -3184,65 +3238,50 @@
   // A gota escolhida (cartão ou ficha aberta) cresce um pouco, ganha a borda
   // azul e passa para cima das vizinhas. Faz o papel do alfinete das outras
   // telas.
-  const REALCE_GOTA = 1.3;
   function realcaGota(sel){
     if(sel === gotaRealcada || !map.getLayer('perto-gota')) return;
     gotaRealcada = sel;
-    const eSel = ['==', ['get','i'], sel];
-    map.setLayoutProperty('perto-gota', 'icon-image',
-      ['concat', 'gota-', ['get','c'], ['case', eSel, '-sel', '']]);
-    map.setLayoutProperty('perto-gota', 'icon-size',
-      ['case', eSel, REALCE_GOTA, 1]);
-    map.setLayoutProperty('perto-gota', 'symbol-sort-key',
-      ['case', ['==', ['get','i'], sel], 1, ['-', 0, ['get','ordem']]]);
+    // o realce mora na gota (propriedade r), e a gota do ponto passa a ser a
+    // do escolhido, se ele divide a coordenada
+    poeGotas();
   }
 
-  // Duas gotas no mesmo lugar viravam uma: o Dante Pazzanese e a farmácia
-  // dele têm a MESMA coordenada, e a UPA Vila Mariana ficava atrás da UBS ao
-  // lado. As que se cobrem NA TELA, no zoom vigente, se afastam para os lados
-  // o bastante para as duas aparecerem. Só na horizontal: a ponta continua na
-  // altura do lugar. Quem se desloca é a coordenada da gota, e não o lugar:
-  // a lista e a distância seguem o cadastro. Refeito a cada fim de zoom,
-  // porque o que se cobre muda com ele.
-  // Só grupos pequenos se espalham. Com o mapa afastado as 21 caem num grupo
-  // só, e espalhadas viravam uma fila atravessando o país. Ali o empilhado,
-  // com a mais perto por cima, mente menos que a fila.
-  const LARG_GOTA = 32, ALT_GOTA = 40, MAX_ESPALHA = 4;
-  function espalhaGotas(){
-    if(!gotas.length){
-      map.getSource('perto').setData({type:'FeatureCollection', features:[]});
-      return;
+  // Uma gota por ponto. Dois da lista com a MESMA coordenada (o Dante
+  // Pazzanese e a farmácia dele) davam duas gotas no mesmo pixel, a de baixo
+  // invisível. Fica a do mais perto — ou a do escolhido, se ele é do ponto —,
+  // com o selo contando todos os estabelecimentos dali, pelo mesmo critério
+  // do botão "Ver os outros deste ponto" do cartão. Nada é deslocado: a gota
+  // está sempre no lugar do cadastro.
+  const ALT_GOTA = 40;
+  const chaveCoord = i => lat[i] + ',' + lon[i];
+  function poeGotas(){
+    const src = map.getSource('perto');
+    if(!src) return;
+    const sel = gotaRealcada == null ? -1 : gotaRealcada;
+    const porPonto = new Map();
+    for(const f of gotas){         // gotas vêm do mais perto ao mais longe
+      const k = chaveCoord(f.properties.i);
+      if(!porPonto.has(k)) porPonto.set(k, f);
     }
-    // mede sempre sobre o lugar de verdade, não sobre o deslocado da vez anterior
-    const pt = gotas.map(f => map.project([lon[f.properties.i], lat[f.properties.i]]));
-    const grupos = [];
-    pt.forEach((p, k) => {
-      const g0 = grupos.find(gr => gr.some(j =>
-        Math.abs(pt[j].x - p.x) < LARG_GOTA && Math.abs(pt[j].y - p.y) < ALT_GOTA));
-      g0 ? g0.push(k) : grupos.push([k]);
-    });
-    for(const gr of grupos){
-      if(gr.length > MAX_ESPALHA){
-        gr.forEach(j => { const i = gotas[j].properties.i;
-                          gotas[j].geometry.coordinates = [lon[i], lat[i]]; });
-        continue;
+    const feats = [];
+    for(const [k, f0] of porPonto){
+      let i = f0.properties.i, c = f0.properties.c;
+      const r = sel >= 0 && chaveCoord(sel) === k ? 1 : 0;
+      // A gota do ponto passa a ser a do escolhido. Um escolhido fora das
+      // categorias (secretaria, consultório isolado) não tem gota própria:
+      // fica a de quem ela já era, realçada, marcando o lugar da ficha.
+      if(r && sel !== i){
+        const cat = pertoCatDe.get(sel) || categoriaDoTipo(sel);
+        if(cat){ i = sel; c = cat.id; }
       }
-      gr.sort((a, b) => pt[a].x - pt[b].x);
-      const meio = gr.reduce((s0, j) => s0 + pt[j].x, 0) / gr.length;
-      gr.forEach((j, n) => {
-        const alvo = meio + (n - (gr.length - 1) / 2) * (LARG_GOTA + 2);
-        const i = gotas[j].properties.i;
-        gotas[j].geometry.coordinates = gr.length > 1
-          ? map.unproject([alvo, pt[j].y]).toArray() : [lon[i], lat[i]];
-      });
+      const n = 1 + outrosNoPonto(i).length;
+      if(!map.hasImage('selo-' + n) && n > 1)
+        map.addImage('selo-' + n, imagemDoSelo(n), {pixelRatio:2});
+      feats.push({type:'Feature', id:i, geometry:f0.geometry,
+                  properties:{i, ordem:f0.properties.ordem, c, n, r}});
     }
-    map.getSource('perto').setData({type:'FeatureCollection', features:gotas});
-    if(cartao){
-      const gf = gotas.find(f => f.properties.i === cartaoIdx);
-      if(gf) cartao.setLngLat(gf.geometry.coordinates);
-    }
+    src.setData({type:'FeatureCollection', features:feats});
   }
-  map.on('zoomend', () => { if(gotas.length) espalhaGotas(); });
 
 
   // A pessoa e os cinco mais próximos: o bastante para ver para que lado ir,
@@ -3299,8 +3338,9 @@
   function marcaSelecionado(i){
     if(alfineteSel){ alfineteSel.remove(); alfineteSel = null; }
     if(i == null) return;
-    // vinda de "Perto de você", quem marca o lugar é a própria gota, realçada
-    if(pertoNaPilha() && pertoIds.includes(i)) return;
+    // vinda de "Perto de você" (da lista ou de um ponto dela), quem marca o
+    // lugar é a própria gota, realçada
+    if(pertoNaPilha()) return;
     const C = CORES();
     const cor = estab.esfera[i] === 0 ? C.pub : C.conv;
     const e = document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -3812,7 +3852,10 @@
   // Mesma chegada da ficha: no celular a folha sobe até o meio e o ponto fica
   // na faixa livre acima dela.
   function vaiParaPonto(i){
-    const e = {tipo:'ponto', i0: (pontoDe.get(i) || [i])[0]};
+    // Aberto do cartão ou de uma ficha de "Perto de você", o ponto mantém as
+    // gotas; aberto do mapa de círculos (RF09), não, mesmo que algum dos
+    // estabelecimentos dele esteja na lista dos mais perto.
+    const e = {tipo:'ponto', i0: (pontoDe.get(i) || [i])[0], dePerto: pertoNaPilha()};
     empilha(e);
     verPonto(e);
     let f = FOLGA();
@@ -4458,16 +4501,66 @@
     map.flyTo({center:f.geometry.coordinates, zoom:12.8, duration:900, padding:FOLGA()});
   }
 
+  // O local de "Perto de você" sob o ponteiro (a gota ou o selo dela).
+  //
+  // queryRenderedFeatures acerta o RETÂNGULO do ícone, com a parte
+  // transparente em volta da gota: numa pilha ele devolvia vizinhas que não
+  // estavam pintadas sob o dedo. Por isso o acerto é refeito contra a forma
+  // desenhada — o círculo, a ponta e o selo, nas medidas de imagemDaGota e na
+  // escala da gota — conferidas pixel a pixel contra a própria imagem.
+  // Primeiro valem as pintadas exatamente sob o dedo; só sem
+  // nenhuma entra a folga de 3 px (com ela de saída, a folga de uma gota
+  // roubava o clique dado no desenho da vizinha). Entre as acertadas vale a
+  // que está POR CIMA (a escolhida, senão a mais perto), a mesma regra da
+  // ordem de desenho. Sem nenhuma, vale a de círculo mais próximo.
+  function localPertoEm(caixa){
+    if(!map.getLayer('perto-gota')) return -1;
+    const fs = map.queryRenderedFeatures(caixa, {layers:['perto-gota', 'perto-selo']});
+    if(!fs.length) return -1;
+    const x = (caixa[0][0] + caixa[1][0]) / 2, y = (caixa[0][1] + caixa[1][1]) / 2;
+    const prio = f => f.properties.r ? -1 : f.properties.ordem;
+    const medida = f => {
+      const p = map.project(f.geometry.coordinates);
+      const t = TAM_GOTA * (f.properties.r ? REALCE_GOTA : 1);
+      // O pixel da imagem da gota sob (x, y): a imagem tem 40×48 unidades,
+      // em dobro, com a âncora embaixo deslocada 3 para baixo, na escala t.
+      const im = mascaraDaGota(!!f.properties.r);
+      const pinta = (qx, qy) => {
+        const u = (qx - p.x) / t + 20, v = (qy - p.y) / t + 45;
+        if(u < 0 || v < 0 || u >= 40 || v >= 48) return false;
+        return im.data[(Math.floor(v * 2) * im.width + Math.floor(u * 2)) * 4 + 3] > 127;
+      };
+      const cy = p.y - 26 * t;
+      const dc = Math.hypot(x - p.x, y - cy);
+      const [sx, sy] = OFFSET_SELO(t);
+      const ds = f.properties.n > 1 ? Math.hypot(x - (p.x + sx), y - (p.y + sy)) : Infinity;
+      const corpo = folga => {
+        if(!folga) return pinta(x, y);
+        for(let dy = -folga; dy <= folga; dy += folga)
+          for(let dx = -folga; dx <= folga; dx += folga)
+            if(pinta(x + dx, y + dy)) return true;
+        return false;
+      };
+      return {selo: ds <= 8.5, corpo: corpo(0), solta: corpo(3) || ds <= 8.5 + 3, dc};
+    };
+    const ms = fs.map(f => ({f, ...medida(f)}));
+    const deCima = l => l.reduce((a, b) => prio(b.f) < prio(a.f) ? b : a).f.properties.i;
+    // os selos são uma camada acima de todas as gotas: selo sob o dedo ganha
+    for(const nivel of ['selo', 'corpo', 'solta']){
+      const l = ms.filter(m => m[nivel]);
+      if(l.length) return deCima(l);
+    }
+    return ms.reduce((a, b) => b.dc < a.dc ? b : a).f.properties.i;
+  }
+
   // O alvo do clique é o texto. queryRenderedFeatures resolve o acerto contra
   // o que está DE FATO desenhado, e a caixa de ±6 px dá folga ao ponteiro.
   map.on('click', e => {
     // marcar o local certo no mapa consome o clique antes de tudo
     if(marcando){ confirmaMarcacao(e.lngLat.lat, e.lngLat.lng); return; }
     const caixa = [[e.point.x-6,e.point.y-6],[e.point.x+6,e.point.y+6]];
-    const gota = map.getLayer('perto-gota')
-              ? map.queryRenderedFeatures(caixa, {layers:['perto-gota']}) : [];
-    if(gota.length){
-      const i = gota[0].properties.i;
+    const i = localPertoEm(caixa);
+    if(i >= 0){
       vista === 'perto' ? abreCartao(i, false) : vaiParaEstab(i);
       return;
     }
@@ -4565,9 +4658,8 @@
     // não faz nada.
     if(pertoNaPilha()){
       apaga();
-      const g0 = map.getLayer('perto-gota')
-               ? map.queryRenderedFeatures(caixa, {layers:['perto-gota']}) : [];
-      map.getCanvas().style.cursor = marcando ? 'crosshair' : g0.length ? 'pointer' : '';
+      map.getCanvas().style.cursor = marcando ? 'crosshair'
+                                   : localPertoEm(caixa) >= 0 ? 'pointer' : '';
       return;
     }
     // o pino vem primeiro: quando ele está na tela, é o alvo mais fino
